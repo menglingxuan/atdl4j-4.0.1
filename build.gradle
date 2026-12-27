@@ -1,0 +1,202 @@
+plugins {
+    id 'java'
+}
+
+group = 'org.atdl4j'
+version = '4.0.1-SNAPSHOT'
+
+repositories {
+    mavenCentral()
+}
+
+ext {
+    glassfishJaxbVersion = '2.3.7'
+    jakartaXmlBindVersion = '2.3.3'
+    jideOssVersion = '3.6.18'
+    log4j2Version = '2.17.2'
+    slf4jVersion = '1.7.36'
+    swtNativeGroup = 'org.eclipse.swt'
+    swtNativeVersion = '4.3'
+
+    def osName = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+    def osArch = System.getProperty('os.arch').toLowerCase(Locale.ROOT)
+    swtNativeArtifact = (osName.contains('mac') && osArch == 'x86_64')
+            ? 'org.eclipse.swt.cocoa.macosx.x86_64'
+            : 'org.eclipse.swt.win32.win32.x86_64'
+}
+
+dependencies {
+    implementation "org.slf4j:slf4j-api:${slf4jVersion}"
+    implementation "${swtNativeGroup}:${swtNativeArtifact}:${swtNativeVersion}"
+    implementation "com.jidesoft:jide-oss:${jideOssVersion}"
+    implementation "jakarta.xml.bind:jakarta.xml.bind-api:${jakartaXmlBindVersion}"
+
+    // Maven <optional> dependencies: on this project's compile/runtime classpath, but not transitive.
+    compileOnly "org.glassfish.jaxb:jaxb-runtime:${glassfishJaxbVersion}"
+    runtimeOnly "org.glassfish.jaxb:jaxb-runtime:${glassfishJaxbVersion}"
+    compileOnly "org.apache.logging.log4j:log4j-slf4j-impl:${log4j2Version}"
+    runtimeOnly "org.apache.logging.log4j:log4j-slf4j-impl:${log4j2Version}"
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_1_8
+    targetCompatibility = JavaVersion.VERSION_1_8
+    withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('jar') {
+    manifest {
+        attributes(
+            'Implementation-Title': project.name,
+            'Implementation-Version': project.version,
+            'Specification-Title': project.name,
+            'Specification-Version': project.version,
+            'Application-Name': 'atdl4j Swing Tester',
+            'Permissions': 'all-permissions',
+            'Codebase': '*'
+        )
+    }
+}
+
+def testerApps = [
+    runSwing: [
+        description: 'Runs the Swing atdl4j tester application',
+        mainClass: 'org.atdl4j.ui.swing.app.impl.SwingAtdl4jTesterApp'
+    ],
+    runSwt: [
+        description: 'Runs the SWT atdl4j tester application',
+        mainClass: 'org.atdl4j.ui.swt.app.impl.SWTAtdl4jTesterApp'
+    ]
+]
+
+testerApps.each { taskName, app ->
+    tasks.register(taskName, JavaExec) {
+        group = 'application'
+        description = app.description
+        mainClass = app.mainClass
+        classpath = sourceSets.main.runtimeClasspath
+        workingDir = sourceSets.main.output.resourcesDir
+        systemProperty 'log4j.configurationFile', 'log4j2-atdl4j-ui.xml'
+        dependsOn tasks.named('classes')
+    }
+}
+
+def isWindows = System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows')
+def jarsigner = file("${System.getProperty('java.home')}/bin/jarsigner${isWindows ? '.exe' : ''}")
+
+tasks.register('signJar', Exec) {
+    group = 'publishing'
+    description = 'Signs the JAR with alias atdl4j (enabled with -Psign-jar and -Pstorepass).'
+    dependsOn tasks.named('jar')
+    onlyIf { project.hasProperty('sign-jar') }
+    doFirst {
+        def storepass = providers.gradleProperty('storepass')
+        if (!storepass.isPresent()) {
+            throw new GradleException('Missing required property: -Pstorepass=...')
+        }
+        commandLine jarsigner.absolutePath,
+                '-storepass', storepass.get(),
+                tasks.named('jar').get().archiveFile.get().asFile.absolutePath,
+                'atdl4j'
+    }
+}
+
+if (project.hasProperty('sign-jar')) {
+    tasks.named('build') {
+        dependsOn tasks.named('signJar')
+    }
+}
+
+def jwsDir = layout.buildDirectory.dir('jws')
+def jwsJarDir = layout.buildDirectory.dir('jws/jars')
+def jwsJnlpFile = layout.buildDirectory.file('jws/atdl4j.jnlp')
+def jwsKeystoreFile = layout.buildDirectory.file('jws/atdl4j-jws-test.p12')
+def keytool = file("${System.getProperty('java.home')}/bin/keytool${isWindows ? '.exe' : ''}")
+
+tasks.register('prepareJws', Copy) {
+    group = 'jws'
+    description = 'Builds a signed Java Web Start distribution (JNLP + JARs) under build/jws.'
+    dependsOn tasks.named('jar')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    outputs.upToDateWhen { false }
+    into jwsDir
+    from(tasks.named('jar').get().archiveFile) {
+        into 'jars'
+    }
+    from(configurations.runtimeClasspath) {
+        include '*.jar'
+        into 'jars'
+    }
+    doLast {
+        def distDir = jwsDir.get().asFile
+        def jarDir = jwsJarDir.get().asFile
+        def customKeystore = providers.gradleProperty('jwsKeyStore')
+        def keystore = customKeystore.isPresent() ? file(customKeystore.get()) : jwsKeystoreFile.get().asFile
+        def storePass = providers.gradleProperty('jwsStorePass').orElse('changeit').get()
+        def keyAlias = providers.gradleProperty('jwsKeyAlias').orElse('atdl4j-jws').get()
+        if (!keystore.exists()) {
+            if (customKeystore.isPresent()) {
+                throw new GradleException("Java Web Start keystore not found: ${keystore}")
+            }
+            keystore.parentFile.mkdirs()
+            project.exec {
+                commandLine keytool.absolutePath,
+                        '-genkeypair',
+                        '-alias', keyAlias,
+                        '-keyalg', 'RSA',
+                        '-keysize', '2048',
+                        '-validity', '3650',
+                        '-dname', 'CN=atdl4j Local Test, OU=Automation, O=atdl4j, L=Local, ST=Local, C=CN',
+                        '-storetype', 'PKCS12',
+                        '-keystore', keystore.absolutePath,
+                        '-storepass', storePass,
+                        '-keypass', storePass
+            }
+        }
+        def jarFiles = jarDir.listFiles()?.findAll { it.name.endsWith('.jar') }?.sort { it.name } ?: []
+        if (jarFiles.isEmpty()) {
+            throw new GradleException("No JAR files found in Java Web Start distribution: ${jarDir}")
+        }
+        jarFiles.each { jarFile ->
+            project.exec {
+                commandLine jarsigner.absolutePath,
+                        '-keystore', keystore.absolutePath,
+                        '-storepass', storePass,
+                        '-keypass', storePass,
+                        '-sigfile', 'ATDLJWS',
+                        jarFile.absolutePath,
+                        keyAlias
+            }
+        }
+        def codebase = providers.gradleProperty('jwsCodebase').orElse('http://127.0.0.1:8765/').get()
+        if (!codebase.endsWith('/')) {
+            codebase = codebase + '/'
+        }
+        def jnlp = new StringBuilder()
+        jnlp.append('<?xml version="1.0" encoding="UTF-8"?>\n')
+        jnlp.append("<jnlp spec=\"1.0+\" codebase=\"${codebase}\" href=\"atdl4j.jnlp\">\n")
+        jnlp.append('  <information>\n')
+        jnlp.append('    <title>atdl4j Swing Tester</title>\n')
+        jnlp.append('    <vendor>atdl4j</vendor>\n')
+        jnlp.append('    <description>atdl4j Swing Tester launched with Oracle Java Web Start</description>\n')
+        jnlp.append('  </information>\n')
+        jnlp.append('  <security>\n')
+        jnlp.append('    <all-permissions/>\n')
+        jnlp.append('  </security>\n')
+        jnlp.append('  <update check="always" policy="always"/>\n')
+        jnlp.append('  <resources>\n')
+        jnlp.append('    <j2se version="1.8+" java-vm-args="-Dfile.encoding=UTF-8"/>\n')
+        jarFiles.each { jarFile ->
+            jnlp.append("    <jar href=\"jars/${jarFile.name}\"/>\n")
+        }
+        jnlp.append('  </resources>\n')
+        jnlp.append('  <application-desc main-class="org.atdl4j.ui.swing.app.impl.SwingAtdl4jTesterApp"/>\n')
+        jnlp.append('</jnlp>\n')
+        jwsJnlpFile.get().asFile.text = jnlp.toString()
+        logger.lifecycle("Java Web Start distribution prepared: ${distDir} (${jarFiles.size()} signed JARs)")
+    }
+}
