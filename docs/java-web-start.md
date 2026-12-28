@@ -121,6 +121,8 @@ Notes:
   };
   ```
 - Because JDK 9+ Attach API clients fail to load agents into Java 8 JWS JVMs, the automation driver
-  automatically uses a Java 8 attach helper with JDK 8 `lib/tools.jar` when it detects a JDK 8 target.
+  automatically uses a Java 8 attach helper with JDK 8 `lib/tools.jar` when it detects a Java 8 target.
+  When only an Oracle JRE 8 is available (no JDK 8 `lib/tools.jar`), pass the JRE as `atdl4j.java8Home`
+  and provide a JDK 8 `tools.jar` separately via `-Patdl4j.java8ToolsJar=<jdk8>\lib\tools.jar`.
 - The `jp2launcher.exe` command line contains the JNLP URL encoded in Base64 (`-ma ...`); the automation
   driver matches it to discover the JWS target PID.

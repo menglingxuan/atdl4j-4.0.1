@@ -164,7 +164,7 @@ gradle :automation-driver:run --offline --console=plain `
   "-Patdl4j.java8Home=E:\tools\jdk-8u202-windows-x64\jdk1.8.0_202"
 ```
 
-> 上面 `java8Home` 示例路径应按实际 JDK 8 目录填写（本环境为 `jdk1.8.0_202`）。`atdl4j-automation` 的 `EXTERNAL_ATTACH` 模式也可附加到已运行的 JWS 目标。
+> 上面 `java8Home` 示例路径应按实际 Java 8 目录填写（本环境为 `jdk1.8.0_202`）。如果机器上只有 Oracle JRE 8（无 JDK），可将 `java8Home` 指向 JRE 8 目录，并用 `-Patdl4j.java8ToolsJar=<JDK8>/lib/tools.jar` 单独提供 attach helper 所需的 `tools.jar`。`atdl4j-automation` 的 `EXTERNAL_ATTACH` 模式也可附加到已运行的 JWS 目标。
 
 ## 6. 安全说明
 
@@ -207,7 +207,7 @@ grant codeBase "file:/E:/repos/otcc-testing/app/atdl4j-automation/automation-age
 注意：
 
 - 该授权只应指向受信任的本地 Agent JAR 路径，不要使用全局 `grant { permission java.security.AllPermission; }`。
-- JDK 21 Attach API 无法直接向 Java 8u202 JWS 目标 `loadAgent`；`atdl4j-automation` 会使用 JDK 8 `lib/tools.jar` 的 attach helper 完成注入。
+- JDK 21 Attach API 无法直接向 Java 8u202 JWS 目标 `loadAgent`；`atdl4j-automation` 会使用 JDK 8 `lib/tools.jar` 的 attach helper 完成注入。仅安装 JRE 8 时可用 `-Patdl4j.java8ToolsJar=...` 单独提供 `tools.jar`。
 - JWS SecurityManager 下 Agent HTTP 线程没有应用 AWT AppContext，Agent 通过应用 AppContext 的 EventQueue 派发 Swing/AWT 操作；这是自动化兼容实现，不改变 atdl4j 自身 JNLP 的安全边界。
 - Agent HTTP API 仅监听 `127.0.0.1` 且无认证，仅可在可信本机环境使用。
 
